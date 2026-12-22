@@ -1,0 +1,272 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>webprobe project report</title>
+<style>
+  :root { color-scheme: light; }
+  body { font-family: system-ui, -apple-system, sans-serif; line-height: 1.55; color: #0f172a;
+         background: #f8fafc; margin: 0; padding: 2rem; }
+  main { max-width: 68rem; margin: 0 auto; background: #fff; border: 1px solid #e2e8f0;
+         border-radius: 16px; padding: 2rem; }
+  h1 { margin: 0 0 .25rem; font-size: 1.9rem; }
+  h2 { margin-top: 2rem; padding-bottom: .35rem; border-bottom: 2px solid #e2e8f0; }
+  h3 { margin-top: 1.5rem; }
+  p.sub { color: #475569; margin-top: 0; }
+  .meta { display: grid; grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr)); gap: .5rem;
+          margin: 1rem 0 1.5rem; }
+  .meta div { background: #f1f5f9; border-radius: 10px; padding: .6rem .8rem; }
+  .meta strong { display: block; font-size: .75rem; text-transform: uppercase; letter-spacing: .04em; color: #64748b; }
+  table { border-collapse: collapse; width: 100%; margin: 1rem 0; }
+  th, td { border: 1px solid #cbd5e1; padding: .55rem .65rem; text-align: left; vertical-align: top; }
+  th { background: #e2e8f0; }
+  thead th { background: #cbd5e1; }
+  caption { text-align: left; font-weight: 700; padding-bottom: .5rem; }
+  code, pre { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+  code { background: #f1f5f9; padding: .1rem .3rem; border-radius: 4px; }
+  pre { background: #0f172a; color: #e2e8f0; padding: 1rem; border-radius: 10px; overflow-x: auto; }
+  .ok { color: #166534; font-weight: 700; }
+  .warn { color: #92400e; font-weight: 700; }
+  .callout { border-left: 5px solid #2563eb; background: #eff6ff; padding: .8rem 1rem; border-radius: 8px; margin: 1rem 0; }
+  .callout.warn { border-left-color: #d97706; background: #fffbeb; }
+  ul, ol { margin: .5rem 0 1rem 1.2rem; }
+  li { margin: .2rem 0; }
+  footer { max-width: 68rem; margin: 1rem auto 3rem; color: #64748b; font-size: .85rem; }
+  @media print { body { background: #fff; } main { border: 0; padding: 0; } pre { background: #f1f5f9; color: #0f172a; } }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>webprobe project report</h1>
+    <p class="sub">A CLI that checks target status, tech stack, known vulnerabilities, and runs
+      reflected/stored XSS, SQLi, LFI and time-based command-injection probes, then writes
+      terminal, JSON and self-contained HTML reports.</p>
+    <div class="meta">
+      <div><strong>Version</strong>0.1.0</div>
+      <div><strong>Status</strong>M2 feature development + M3 hardening complete</div>
+      <div><strong>M2 commit</strong><code>70dee68</code></div>
+      <div><strong>M3 commit</strong><code>6b15bdc</code></div>
+      <div><strong>Last verified</strong>2026-12-23</div>
+      <div><strong>Tests</strong>179 passing</div>
+    </div>
+  </header>
+
+  <section>
+    <h2>1. Executive summary</h2>
+    <p>webprobe is an async Python CLI for authorized recon of domains, subdomains, endpoints and
+      parameters. It performs read-only status/tech/CVE/crawl/header audit work in <code>--mode safe</code>,
+      and adds active, non-destructive injection testing in <code>--mode full</code>. Every request is
+      recorded in an audit trail, results are written to <code>report.json</code> and a self-contained
+      <code>report.html</code>, and the terminal prints a sanitized summary.</p>
+    <div class="callout">
+      <strong>Gate is law.</strong> <code>./check.sh</code> runs ruff format/check, mypy strict, bandit and
+      pytest. The last full run printed <code>ALL GATES PASSED</code> with <strong>179 passed</strong>.
+    </div>
+    <h3>What it does</h3>
+    <ul>
+      <li><strong>Status:</strong> dual-scheme fetch, redirect chains (cap 10), classification LIVE/REDIRECT/DOWN/TIMEOUT/BLOCKED/ERROR, latency, title, headers, IP.</li>
+      <li><strong>Tech stack:</strong> ~130 embedded fingerprint rules over headers, cookies, HTML/JS, paths and favicon hash.</li>
+      <li><strong>Known CVEs:</strong> OSV batch primary, NVD keyword fallback with a 5-req/30s throttle, dedupe by CVE id.</li>
+      <li><strong>Crawl:</strong> bounded BFS, same-origin only, 300 pages / 1000 params caps, depth tagging.</li>
+      <li><strong>Audits:</strong> security headers, cookie flags, CORS/origin probes, open redirects, TLS certificate/protocol checks, info leaks.</li>
+      <li><strong>Active tests (full):</strong> reflected + stored XSS, error/boolean/time/UNION SQLi, LFI traversal, time-based command injection, WAF flagging.</li>
+      <li><strong>Reports:</strong> sanitized terminal, explicit-schema JSON, self-contained accessible HTML with a pinned NEEDS_MANUAL_CLEANUP section.</li>
+    </ul>
+  </section>
+
+  <section>
+    <h2>2. Quick start</h2>
+<pre><code>python -m venv .venv
+. .venv/bin/activate
+pip install -e .
+
+# production-safe recon (read-only, no injection payloads)
+webprobe -t targets.txt -o reports/out --mode safe
+
+# dev/staging active testing (own site, explicit override for non-TTY prod)
+webprobe -t dev.txt -o reports/out --mode full --allow-prod</code></pre>
+    <p>Per-target URLs and bare domains are normalized (HTTPS auto-scheme, HTTP fallback). Outputs are
+      constrained under <code>reports/</code> (A08).</p>
+  </section>
+
+  <section>
+    <h2>3. Architecture and modules</h2>
+    <p>One pipeline stage per module; stages share the <code>run(target, ctx) -> StageResult</code> contract
+      and receive dependencies via constructor injection. Only <code>fetcher.py</code> owns the HTTP client.
+      Detection data lives in <code>webprobe/data/</code> as pure data (ADR-016); no logic in data files.</p>
+    <table>
+      <caption>Module map (architecture §1 plus the ADR-021 data module)</caption>
+      <thead><tr><th scope="col">Module</th><th scope="col">Responsibility</th><th scope="col">Milestone</th></tr></thead>
+      <tbody>
+        <tr><td><code>models.py</code></td><td>Shared typed shapes, enums, exit codes, finding/cleanup/audit records</td><td>M1</td></tr>
+        <tr><td><code>fetcher.py</code></td><td>Sole HTTP client, redirects, origin policy, semaphore, audit records, optional headers</td><td>M1/M2</td></tr>
+        <tr><td><code>pipeline.py</code></td><td>Stage order, mode gating, skip rules, prod guard, report assembly</td><td>M1</td></tr>
+        <tr><td><code>status.py</code></td><td>Primary fetch, dual-scheme fallback, classification, latency/headers/IP</td><td>M2</td></tr>
+        <tr><td><code>techdetect.py</code></td><td>Fingerprint matching over 5 sources, favicon hash</td><td>M2</td></tr>
+        <tr><td><code>exposure.py</code></td><td>Read-only path probes + content info-leak scan (both modes)</td><td>M2</td></tr>
+        <tr><td><code>cve.py</code>, <code>osv_client.py</code>, <code>nvd_client.py</code></td><td>CVE merge/dedupe; OSV batch; NVD keyword + throttle</td><td>M2</td></tr>
+        <tr><td><code>crawl.py</code></td><td>BFS same-origin crawl, caps, depth, params/forms/JS endpoints</td><td>M2 (fixed M3)</td></tr>
+        <tr><td><code>extract.py</code></td><td>Pure parsing: links, forms/fields, URL params, JS endpoints, decoding</td><td>M1/M2</td></tr>
+        <tr><td><code>audit.py</code>, <code>sslprobe.py</code></td><td>Headers/cookies/CORS/redirect/TLS findings; stdlib TLS handshake helper</td><td>M2</td></tr>
+        <tr><td><code>xss.py</code></td><td>Reflected + stored XSS, context classification, marker cleanup/needs-manual</td><td>M2</td></tr>
+        <tr><td><code>sqli.py</code></td><td>Error/boolean/time/UNION detection + WAF-present flag</td><td>M2</td></tr>
+        <tr><td><code>lfi.py</code></td><td>Benign traversal reads and file markers</td><td>M2</td></tr>
+        <tr><td><code>cmdinj.py</code></td><td>Time-based command injection, skipped with reason under --no-time-based</td><td>M2</td></tr>
+        <tr><td><code>hashutil.py</code></td><td>Pure-Python favicon MurmurHash3</td><td>M1</td></tr>
+        <tr><td><code>cli.py</code>, <code>__main__.py</code></td><td>argparse, target normalization, guards, exit codes, pipeline + writers</td><td>M1/M2</td></tr>
+        <tr><td><code>report/__init__.py</code>, <code>terminal.py</code>, <code>json_writer.py</code>, <code>html_writer.py</code></td><td>write_all dispatch and the three writers</td><td>M2</td></tr>
+        <tr><td><code>data/fingerprints.py</code>, <code>payloads.py</code>, <code>signatures.py</code>, <code>exposure_paths.py</code>, <code>cve_ecosystems.py</code></td><td>Pure detection data (rules, payloads, signatures, paths, ecosystems)</td><td>M2</td></tr>
+        <tr><td><code>probe.py</code></td><td>Shared surface collection and payload sending for xss/sqli/lfi/cmdinj</td><td>M2</td></tr>
+      </tbody>
+    </table>
+    <h3>Pipeline order</h3>
+    <pre>status -> techdetect -> exposure -> cve -> crawl -> audit -> [full only] xss -> sqli -> lfi -> cmdinj</pre>
+    <p>Safe mode runs the first six stages; full mode appends the four payload stages. <code>--cve-only</code>
+      runs status, techdetect and cve. Disabled stages are recorded via <code>--no-*</code> and are not run.</p>
+  </section>
+
+  <section>
+    <h2>4. Stage behavior and safety</h2>
+    <table>
+      <caption>Stages, modes, findings and safety properties</caption>
+      <thead><tr><th scope="col">Stage</th><th scope="col">Modes</th><th scope="col">Findings / output</th><th scope="col">Safety</th></tr></thead>
+      <tbody>
+        <tr><td>status</td><td>both</td><td>Classification/latency/headers/IP; no findings</td><td>GET only, redirect cap 10</td></tr>
+        <tr><td>techdetect</td><td>both</td><td>Tech matches (product/version/category/source)</td><td>Read-only</td></tr>
+        <tr><td>exposure</td><td>both</td><td>exposed_path (MEDIUM), info_leak (INFO/MEDIUM)</td><td>GET only, no writes</td></tr>
+        <tr><td>cve</td><td>both / cve-only</td><td>CveFinding entries; no category findings</td><td>Keyless OSV/NVD, NVD throttled</td></tr>
+        <tr><td>crawl</td><td>both</td><td>CrawlResult pages/params; no findings</td><td>Same-origin (ADR-006), GET only, caps 300/1000</td></tr>
+        <tr><td>audit</td><td>both</td><td>header_missing, cookie_flags, cors, open_redirect, ssl, waf_detected</td><td>Controlled Origin/Referer, no destructive probes</td></tr>
+        <tr><td>xss</td><td>full</td><td>xss_reflected, xss_stored; cleanup entries</td><td>Markers only; auto-cleanup own marker; leftovers manual</td></tr>
+        <tr><td>sqli</td><td>full</td><td>sqli_error/boolean/time/union, waf_detected (INFO)</td><td>No destructive SQL; time-based behind flag/default on</td></tr>
+        <tr><td>lfi</td><td>full</td><td>lfi (HIGH)</td><td>Benign ../ reads, no writes</td></tr>
+        <tr><td>cmdinj</td><td>full (time-based)</td><td>cmd_injection (HIGH)</td><td>sleep-based timing only; skipped with reason if disabled</td></tr>
+      </tbody>
+    </table>
+    <div class="callout warn">
+      <strong>Guardrails kept (user-accepted):</strong> no DROP/DELETE/UPDATE/TRUNCATE payloads;
+      <code>--unsafe-destructive</code> is parsed and prints a banner but ships no destructive data (ADR-004);
+      crawl is same-origin; every payload is logged in the report audit trail.
+    </div>
+  </section>
+
+  <section>
+    <h2>5. Reports</h2>
+    <h3>Terminal</h3>
+    <p>Per-target table (target, status, tech/CVE/findings counts), findings sorted by severity with
+      method/URL/param/context, NEEDS_MANUAL_CLEANUP entries, and the exit code. Control characters are
+      stripped (CWE-150); output is ASCII-safe so non-UTF8 streams cannot raise.</p>
+    <h3>report.json</h3>
+    <p>Explicit 1:1 mapping (no <code>asdict</code>). Top-level keys: <code>tool, version, mode, started_at,
+      finished_at, config, targets, audit, exit_code</code>. Target keys: <code>target, status, tech, cves,
+      crawl, stages, findings, cleanup, skipped</code>. Every finding includes id/stage/severity/category/title/
+      URL/method/param/payload/context/evidence/PoC/notes; audit records include URL/method/param/payload/body/
+      status/error/response snippet (truncated).</p>
+    <h3>report.html</h3>
+    <p>Self-contained (inline CSS, no external assets). Overview table, pinned NEEDS_MANUAL_CLEANUP section when
+      needed, per-target status/tech/CVE tables, findings grouped by severity with <code>&lt;details&gt;</code> PoC
+      expansion, auto-cleaned markers listed. Single <code>_e</code> escape choke point, <code>lang</code>, skip link,
+      <code>&lt;main&gt;</code>, <code>&lt;th scope&gt;</code>, icons plus text labels, and core content readable without JS.
+      All values are HTML-escaped; a script payload appears as <code>&amp;lt;script&amp;gt;</code>.</p>
+    <p><strong>Write order/failure:</strong> JSON then HTML then terminal; any failure exits 3 with one stderr line
+      and no traceback (ADR-013/022).</p>
+  </section>
+
+  <section>
+    <h2>6. CLI, modes and exit codes</h2>    <table>
+      <caption>Exit codes (ADR-013/019)</caption>
+      <thead><tr><th scope="col">Code</th><th scope="col">Meaning</th></tr></thead>
+      <tbody>
+        <tr><td>0</td><td>Clean: no non-info findings, no CVEs, no manual cleanup</td></tr>
+        <tr><td>1</td><td>Findings: at least one non-info finding, any CVE, or needs-manual cleanup</td></tr>
+        <tr><td>2</td><td>Usage/config error, prod-guard denial, or non-TTY full without --allow-prod</td></tr>
+        <tr><td>3</td><td>Runtime failure or report write failure</td></tr>
+      </tbody>
+    </table>
+    <p>Common flags: <code>--mode safe|full</code>, <code>-o/--out-dir</code>, <code>-t/--targets</code>,
+      <code>--allow-prod</code>, <code>--crawl-depth</code>, <code>--max-pages</code>, <code>--max-params</code>,
+      <code>--threads</code>, <code>--timeout</code>, <code>--time-based/--no-time-based</code>,
+      <code>--post</code>, <code>--no-xss/--no-sqli/--no-cve/--no-crawl</code>, <code>--cve-only</code>,
+      <code>--unsafe-destructive</code> (banner only). The full mode on a non-TTY requires <code>--allow-prod</code>.</p>
+  </section>
+
+  <section>
+    <h2>7. Verification (real tool output)</h2>
+    <ul>
+      <li><code>./check.sh</code> → <code>ALL GATES PASSED</code>; <strong>179 passed</strong>; ruff/mypy/bandit clean (41 source files).</li>
+      <li>End-to-end against a local HTTP server: safe and full runs produce both report files; all 10 stages <code>ok=True</code>; cve no-tech <code>ok=True</code>.</li>
+      <li>E2E fixture test: a local server reflects a parameter, returns a DBMS error for <code>id</code>, and serves passwd markers for <code>p</code>. The run exits 1, produces JSON/HTML, and the HTML contains the escaped XSS payload and the SQL injection title.</li>
+      <li>Regression: the crawl BFS used to enqueue links while also marking them processed, so only the primary page was crawled; M3 separates <code>queued</code> from <code>seen</code> and adds a crawl-discovery test. The e2e fixture now reaches the LFI surface through the crawl-discovered <code>/file?p=</code> parameter.</li>
+      <li>Stored XSS: marker persistence and the NEEDS_MANUAL_CLEANUP fallback are covered by a unit test.</li>
+    </ul>
+    <h3>Test inventory (selected)</h3>
+    <table>
+      <thead><tr><th scope="col">File</th><th scope="col">Focus</th></tr></thead>
+      <tbody>
+        <tr><td>tests/test_m2_stages.py</td><td>Reflected XSS, SQLi error, LFI marker, cmd injection time-based/skip, stored XSS + manual cleanup, crawl discovery, report JSON/HTML/terminal roundtrip and escaping</td></tr>
+        <tr><td>tests/test_e2e_finding_path.py</td><td>Local fixture end-to-end: three finding classes, exit 1, all stages ok, artifacts and HTML escaping</td></tr>
+        <tr><td>tests/test_cli.py</td><td>Exit codes, prod guard, targets file, encoding-robust terminal, report-write failures, no-stage warning</td></tr>
+        <tr><td>tests/test_fetcher.py, test_models.py, test_hashutil.py, etc.</td><td>M1 contract and unit coverage</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section>
+    <h2>8. Security, accessibility and data handling</h2>
+    <ul>
+      <li><strong>A03 Injection:</strong> all interpolations in HTML go through one escape helper; payloads are data, never eval/exec/shell.</li>
+      <li><strong>A08 Integrity:</strong> reports are written under gitignored <code>reports/</code>; no target data in git.</li>
+      <li><strong>A09 Logging:</strong> every request/payload is in the audit trail; JSON and HTML include it.</li>
+      <li><strong>A10 SSRF/crawl:</strong> crawl same-origin, redirect cap 10, no cross-origin crawling.</li>
+      <li><strong>A06 Components:</strong> pinned ranges, dev-only QA tools, no new runtime dependencies.</li>
+      <li><strong>Accessibility (WCAG 2.2 AA):</strong> skip link, landmarks, scoped table headers, details/summary, icon+text severity, works without JS.</li>
+      <li><strong>Authorization:</strong> scan only targets you own or have permission to test; the tool is client-side and has no auth surface.</li>
+    </ul>
+  </section>
+
+  <section>
+    <h2>9. Known gaps and roadmap</h2>
+    <ul>
+      <li>Coverage gate is deferred by decision; source now exists, so the first release should add <code>--cov</code> (tracked, not re-opened).</li>
+      <li><code>--unsafe-destructive</code> ships no destructive payloads (ADR-004).</li>
+      <li>Stored XSS auto-cleanup is best-effort; when no delete control is found, the exact marker is listed for manual DB cleanup.</li>
+      <li>Subdomain-takeover/dangling-CNAME hints are out of scope for v0.1 (spec supersedes the original plan).</li>
+      <li>NVD is unauthenticated and throttled (~5 req/30s); OSV is primary.</li>
+      <li>Roadmap: coverage gate, release tagging/CHANGELOG, optional JSON Schema for report.json.</li>
+    </ul>
+  </section>
+
+  <section>
+    <h2>10. Decision records</h2>
+    <p>ADRs 001–022 live in <code>DECISIONS.md</code>. Key ones: 004 no destructive payloads; 005 stored-XSS
+      auto-cleanup; 008 OSV primary/NVD fallback; 012 stage ordering/prior results; 013 exit codes/prod guard;
+      014 stdlib TLS; 016 pure data; 018 payload budgets/GET+POST rules; 019 exit semantics; 021 fetcher
+      headers/CORS/ecosystems; 022 M2 implementation (report package, cve no-tech no-op, https-only TLS,
+      write ordering). Rejected/deferred items are recorded to avoid re-litigation.</p>
+  </section>
+
+  <section>
+    <h2>11. Repository map</h2>    <pre><code>webprobe/
+  cli.py pipeline.py models.py fetcher.py extract.py probe.py
+  status.py techdetect.py exposure.py cve.py crawl.py audit.py sslprobe.py
+  xss.py sqli.py lfi.py cmdinj.py osv_client.py nvd_client.py hashutil.py
+  report/         terminal.py json_writer.py html_writer.py __init__.py
+  data/           fingerprints.py payloads.py signatures.py exposure_paths.py
+                  cve_ecosystems.py __init__.py
+tests/           unit + e2e fixture suites
+references/      spec.md, architecture.md, original-plan.md, audits, checklists
+DECISIONS.md     ADR-001..022 + rejected/deferred
+MEMORY.md        verified state, gates, residuals
+docs/            project-report.html, project-mindmap.html
+check.sh         five gates: ruff format, ruff check, mypy, bandit, pytest</code></pre>
+  </section>
+
+  <footer>
+    <p>webprobe 0.1.0 - project report generated 2026-12-23 - M2 <code>70dee68</code>, M3 <code>6b15bdc</code>.
+      This document is project documentation, not a target scan report; no third-party target data is included.</p>
+  </footer>
+</main>
+</body>
+</html>
