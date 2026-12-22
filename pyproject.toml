@@ -1,0 +1,58 @@
+[project]
+name = "webprobe"
+version = "0.1.0"
+description = "Website status, tech-stack, vulnerability, XSS/SQLi probe with terminal/JSON/HTML reports"
+requires-python = ">=3.14"
+dependencies = [
+    "httpx[http2]>=0.29",
+    "beautifulsoup4>=4.15",
+    "lxml>=6.2",
+]
+
+[tool.ruff]
+target-version = "py314"
+line-length = 100
+src = ["webprobe"]
+extend-exclude = [".venv", "reports"]
+
+[tool.ruff.lint]
+select = [
+    "E",    # pycodestyle errors
+    "W",    # pycodestyle warnings
+    "F",    # pyflakes
+    "I",    # isort
+    "UP",   # pyupgrade
+    "B",    # bugbear
+    "C4",   # comprehensions
+    "SIM",  # simplify
+    "RUF",  # ruff-specific
+    "PTH",  # pathlib
+    "T20",  # no stray prints in library code (print allowed in cli/report modules)
+]
+ignore = [
+    "E501",   # line length handled by formatter
+    "SIM108", # ternaries often less readable
+]
+
+[tool.ruff.lint.per-file-ignores]
+"webprobe/cli.py" = ["T20"]
+"webprobe/report.py" = ["T20"]
+"tests/*" = ["T20"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["webprobe"]
+
+[tool.mypy]
+python_version = "3.14"
+strict = true
+warn_unreachable = true
+disallow_any_unimported = true
+files = ["webprobe", "tests"]
+exclude = "\\.venv/"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q --strict-markers --strict-config"
+markers = [
+    "integration: tests that make real network requests",
+]

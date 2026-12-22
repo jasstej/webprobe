@@ -1,0 +1,45 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "instructions": ["MEMORY.md", "WORKFLOWS.md"],
+  "references": {
+    "spec": {
+      "path": "./references/spec.md",
+      "description": "Approved product specification — behavior, CLI, stages, report contents (source of truth)"
+    },
+    "decisions": {
+      "path": "./DECISIONS.md",
+      "description": "Architecture decision records — stack, guardrails, modes; check before changing anything"
+    },
+    "apis": {
+      "path": "./references/apis.md",
+      "description": "Verified external API notes — OSV/NVD endpoints, throttles, OpenCode config docs"
+    },
+    "checklist": {
+      "path": "./references/owasp-a11y-checklist.md",
+      "description": "QA verification checklist — OWASP tool-side checks + WCAG 2.2 AA report.html items"
+    },
+    "audit": {
+      "path": "./references/environment-audit.md",
+      "description": "Foundation audit evidence — environment, deps, skills/MCP findings, service verification"
+    }
+  },
+  "permissions": [
+    { "action": "external_directory", "resource": "*", "effect": "ask" },
+    { "action": "shell", "resource": "sudo *", "effect": "deny" },
+    { "action": "shell", "resource": "rm -rf *", "effect": "deny" },
+    { "action": "shell", "resource": "git push *", "effect": "ask" }
+  ],
+  "policies": [
+    { "action": "tool.use", "resource": "shell:sudo *", "effect": "deny" }
+  ],
+  "watcher": {
+    "ignore": [
+      ".venv/**",
+      "reports/**",
+      "**/__pycache__/**",
+      ".mypy_cache/**",
+      ".ruff_cache/**",
+      ".pytest_cache/**"
+    ]
+  }
+}

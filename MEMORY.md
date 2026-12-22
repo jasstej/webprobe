@@ -1,0 +1,66 @@
+# MEMORY.md — verified current state
+
+> Only verified facts. Update whenever state changes. Never write speculation here.
+
+Last verified: **2026-12-22** (by foundation initialization session)
+
+## Status
+
+| Phase | State |
+|---|---|
+| Foundation (docs, configs, gates, roles) | ✅ complete — see Readiness Report in session log |
+| Feature development (webprobe package) | ⬜ not started — `webprobe/` dir empty by design |
+| First release | ⬜ not started |
+
+## Environment (verified by command)
+
+| Fact | Value |
+|---|---|
+| OS / platform | Linux, x86_64 (Omarchy) |
+| Working dir | `/home/devul/tools/webprobe` (git repo, initialized 2026-12-22, no commits yet) |
+| Python | 3.14.10 at `/usr/bin/python3`; venv at `.venv/` (pip 26.2.2 bootstrapped via ensurepip — **no sudo required**) |
+| System pip | absent (`python3 -m pip` → no module); always use `.venv/bin/pip` |
+| Node | v22.24.0 via nvm (unused by this project) |
+| sudo | available (user-provided) but **policy-denied for this project** — never needed so far |
+
+### Installed packages (`.venv`, verified 2026-12-22)
+
+Runtime: `httpx 0.29.0` (+http2 stack: h2/hpack/hyperframe/httpcore/h11), `beautifulsoup4 4.15.0`,
+`lxml 6.2.1`, `soupsieve 4.1.6`, `anyio 4.16.0`, `certifi 2026.11.20`, `idna 3.22`,
+`typing_extensions 4.16.0`.
+
+Dev/QA (gates): `ruff 0.17.8`, `mypy 2.5.0`, `pytest 9.2.0`, `bandit 1.9.4`,
+`types-PyYAML 6.0.12.*` (stubs for bandit's PyYAML, used by foundation tests).
+
+## Quality gates (all verified passing at foundation init)
+
+`./check.sh` → [1] ruff format --check [2] ruff check [3] mypy --strict [4] bandit [5] pytest —
+result: **ALL GATES PASSED** (verified 2026-12-22).
+
+## External dependencies (verified live 2026-12-22)
+
+| Service | Endpoint | Verification |
+|---|---|---|
+| OSV.dev | `POST https://api.osv.dev/v1/query` | HTTP 200 |
+| NVD CVE 2.0 | `GET https://services.nvd.nist.gov/rest/json/cves/2.0` | HTTP 200, live data |
+| opencode docs | `https://opencode.ai/docs/config`, `/permissions`, `/agents` | fetched, used as config source of truth |
+
+## AI tooling audit (verified 2026-12-22)
+
+- **MCP servers**: exactly one — `caveman` (local, `/home/devul/.caveman/bin/caveman-mcp`, enabled).
+  No others configured.
+- **"Ponytail" / "RTK"**: **do not exist in this environment** — zero matches across
+  `~/.config/opencode/` and `~/.agents/`. Not installed, not configured, not available. Do not
+  reference them as if present.
+- **Skills available**: `caveman`, `graphify`, `omarchy`, `omarchy-contribute`,
+  `omarchy-diagnose-crash`, `omarchy-make-app`, `omarchy-make-game`, `omarchy-make-plugin`,
+  `omarchy-make-theme`, `opencode`, `report`, `superwhisper`, `usage-limit-reducer`.
+  None are webprobe-specific; `opencode` skill was used to verify config syntax.
+- **Project agents**: five roles defined in `.opencode/agents/` (design, architecture, development,
+  qa, deployment) — frontmatter verified against V2 agents docs.
+
+## Known gaps / TODO
+
+- No source code yet — coverage gate (`--cov`) deferred until first module lands (per AGENTS.md).
+- No commits yet — first commit should be the foundation itself.
+- NVD rate limits: unauthenticated ~5 req/30s — implementation must throttle (recorded in spec).

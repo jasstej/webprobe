@@ -1,0 +1,9 @@
+# Bandit static security analysis config — no skips, full coverage.
+exclude_dirs:
+  - .venv
+  - tests
+  - .git
+severity: low
+confidence: low
+targets:
+  - webprobe
