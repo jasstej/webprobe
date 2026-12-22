@@ -9,6 +9,9 @@ dependencies = [
     "lxml>=6.2",
 ]
 
+[project.scripts]
+webprobe = "webprobe.cli:main"
+
 [tool.ruff]
 target-version = "py314"
 line-length = 100
@@ -52,6 +55,7 @@ exclude = "\\.venv/"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["."]
 addopts = "-q --strict-markers --strict-config"
 markers = [
     "integration: tests that make real network requests",

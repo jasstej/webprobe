@@ -10,7 +10,8 @@ Last verified: **2026-12-22** (by foundation initialization session)
 |---|---|
 | Foundation (docs, configs, gates, roles) | ✅ complete — see Readiness Report in session log |
 | Architecture (`references/architecture.md`, ADR-012..019 in `DECISIONS.md`) | ✅ complete 2026-12-22 — parent-verified: tree clean of non-`.md` changes, `./check.sh` ALL GATES PASSED |
-| Feature development (webprobe package) | ⬜ not started — `webprobe/` dir empty by design |
+| Milestone 1 core (`models`, `fetcher`, `pipeline`, `cli`, `__main__`, `hashutil` + tests) | ✅ complete 2026-12-22 — `./check.sh` ALL GATES PASSED, 160 tests green |
+| Feature development (stage modules, `data/`, `report/`) | ⬜ not started — `webprobe/` has M1 modules only; stage factory map empty by design |
 | First release | ⬜ not started |
 
 ## Environment (verified by command)
@@ -65,6 +66,12 @@ Least-privilege enforcement verified live 2026-12-22: `sudo -n true` → `permis
 
 ## Known gaps / TODO
 
-- No source code yet — coverage gate (`--cov`) deferred until first module lands (per AGENTS.md).
+- No source code yet → **changed 2026-12-22**: M1 core modules exist (`webprobe/{models,fetcher,pipeline,cli,hashutil,__main__}.py`,
+  tests at 160 green). Stage modules (`status`…`cmdinj`), `data/` payloads, and `report/` HTML writers
+  are still absent; `stage_factories` is empty until M2 registers them.
+- M1 wiring points for M2: status stage must write `PriorResults.primary` directly (no channel through
+  `StageResult`); `StageFactory` signature will need osv/nvd clients for the cve stage (ADR pending).
+- `pyproject.toml` now has `pythonpath = ["."]` under pytest config (M1, needed to import package in tests)
+  and `[project.scripts] webprobe = "webprobe.cli:main"` (architecture §10).
 - First release not tagged; `CHANGELOG.md` will be created by Deployment at first release.
 - NVD rate limits: unauthenticated ~5 req/30s — implementation must throttle (recorded in spec).
