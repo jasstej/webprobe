@@ -16,6 +16,10 @@ human can act as one. Rules below are binding for handoffs.
 5. **Reject with specifics**: file, line, gate output, standard violated (AGENTS.md section).
    "Looks wrong" is not a rejection; "mypy error at webprobe/x.py:42, OWASP A03 violated" is.
 6. **Rejection loop cap**: 3 rounds on the same handoff → escalate to user with full history.
+7. **Push after every milestone**: once a milestone's gates are green and committed, push to
+   `origin/main` (github.com/jasstej/webprobe, public). Standing user authorization (2026-12-22):
+   commits are free-flowing; every push still goes through the `git push` → ask permission (one
+   click) so the human sees each public release point.
 
 ---
 
