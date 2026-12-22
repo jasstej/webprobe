@@ -6,6 +6,10 @@
       "path": "./references/spec.md",
       "description": "Approved product specification — behavior, CLI, stages, report contents (source of truth)"
     },
+    "original-plan": {
+      "path": "./references/original-plan.md",
+      "description": "Raw plan from founding chat with decision trail (D1-D6, guardrail removals/keeps) — spec.md supersedes where they differ"
+    },
     "decisions": {
       "path": "./DECISIONS.md",
       "description": "Architecture decision records — stack, guardrails, modes; check before changing anything"

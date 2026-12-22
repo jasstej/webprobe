@@ -1,6 +1,8 @@
 # webprobe — Product Specification (source of truth for behavior)
 
 Status: approved (session Q&A, 2026-12-22). Changes require Design role + ADR.
+Raw discussion plan with decision trail: `references/original-plan.md` (this spec supersedes it
+where they differ).
 
 ## 1. Input
 
