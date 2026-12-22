@@ -9,6 +9,7 @@ Last verified: **2026-12-22** (by foundation initialization session)
 | Phase | State |
 |---|---|
 | Foundation (docs, configs, gates, roles) | ✅ complete — see Readiness Report in session log |
+| Architecture (`references/architecture.md`, ADR-012..019 in `DECISIONS.md`) | ✅ complete 2026-12-22 — parent-verified: tree clean of non-`.md` changes, `./check.sh` ALL GATES PASSED |
 | Feature development (webprobe package) | ⬜ not started — `webprobe/` dir empty by design |
 | First release | ⬜ not started |
 

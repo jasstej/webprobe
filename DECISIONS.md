@@ -119,6 +119,134 @@ Only decisions actually made are listed. Nothing here is speculative.
   exposes `references/`.
 - **Consequences**: every session starts with state+process; deep detail on demand via references.
 
+## ADR-012 — Pipeline order, shared primary fetch, skip rules, concurrency
+
+- **Status**: accepted (2026-12-22)
+- **Context**: `references/spec.md` defines the stages but not their order, what they share, or
+  how targets/requests are concurrent. Development needs a deterministic, testable pipeline.
+- **Decision**: stage order `status → techdetect → exposure → cve → crawl → audit → (full only)
+  xss → sqli → lfi → cmdinj`. Status performs the single **primary fetch** per target; its
+  `FetchResult` snapshot + `StatusResult` are stored in the shared `StageContext.prior` and
+  reused by techdetect/audit/xss-fallback (auxiliary requests — favicon, probe paths, crawl,
+  payload probes — are separate and all logged). `DOWN`/`TIMEOUT` short-circuits the remaining
+  stages for that target (recorded as skipped); `BLOCKED`/`ERROR` do not. Targets run
+  concurrently via `asyncio.gather`; request concurrency = one global
+  `asyncio.Semaphore(--threads, default 10)`. Stage instances are shared across concurrent
+  targets and must not mutate instance state inside `run()`. `--cve-only` =
+  `status + techdetect + cve` only; `--cve-only --no-cve` is a usage error (exit 2).
+- **Consequences**: deterministic report ordering, bounded request volume (A10/DoS non-goal),
+  no-cast typed data flow (mypy-strict friendly), one testable gating function
+  (`pipeline.enabled_stages`).
+
+## ADR-013 — Exit-code thresholds and prod-guard enforcement
+
+- **Status**: accepted (2026-12-22)
+- **Context**: spec §10 lists exit codes `0/1/2/3` but not what counts as "findings present",
+  nor how the interactive prod-guard behaves without a TTY (CI, pipes).
+- **Decision**: exit **1** iff ≥1 `Finding` with severity ≠ `info`, **or** ≥1 `CveFinding`,
+  **or** a non-empty `NEEDS_MANUAL_CLEANUP` list; info-only observations → 0. Exit **2**:
+  argparse/validation errors, `-o` resolving outside `reports/`, `--cve-only --no-cve`,
+  prod-guard denial in a non-TTY run. Exit **3**: unhandled exception during the run or any
+  report-write failure. Individual stage errors (e.g. "CVE lookup failed") are recorded in the
+  report and do **not** change the exit code. Prod-guard runs after `status`, before payload
+  stages: prod-looking = final 2xx **and** resolved IP `ipaddress.is_global` **and** host not
+  `localhost`/`*.local`; on a TTY prompt y/N (default N); non-TTY without `--allow-prod` →
+  message + exit 2 (fail closed).
+- **Consequences**: CI-usable exit semantics; a misconfigured full-mode run against prod can
+  never silently proceed.
+
+## ADR-014 — SSL/TLS audit via stdlib socket handshake
+
+- **Status**: accepted (2026-12-22)
+- **Context**: spec §8 requires cert expiry, protocol versions, and chain issues. `httpx` does
+  not expose the peer certificate; `cryptography`/`pyopenssl` would be new runtime dependencies
+  (AGENTS.md minimal-deps rule — existing tools must suffice first).
+- **Decision**: `webprobe/sslprobe.py` performs one TLS handshake with stdlib `ssl` + `socket`
+  (host/port/timeout injected), wrapped in `asyncio.to_thread`. Extracts negotiated protocol,
+  `notBefore`/`notAfter`, subject/SAN, and chain flags (expired, self-signed, hostname
+  mismatch) from `getpeercert()`. Called only by the `audit` stage.
+- **Consequences**: zero new dependencies; blocking call isolated to a thread; unit tests use
+  canned `getpeercert()` dicts, the live handshake is an `integration`-marked test.
+
+## ADR-015 — Exposure and info-leak probes run in both modes
+
+- **Status**: accepted (2026-12-22)
+- **Context**: apparent conflict — spec §3 puts exposure probes in **safe** mode (read-only GET,
+  existence only) while ADR-003 lists "exposure payloads" among full-mode additions.
+- **Decision**: these are two different things. Read-only existence probes (`/.git/config`,
+  `/.env`, backups, …) and content-based info-leak scanning are **read-only recon → both
+  modes** (spec §3; ADR-003 already lists "leak audit" in the safe set). "Exposure payloads" in
+  ADR-003 means the request-mutating exposure tests — LFI/traversal and command injection —
+  which remain **full-only** per spec §8.
+- **Consequences**: safe mode stays strictly read-only; mode matrix in `architecture.md` §4 is
+  the single gating reference.
+
+## ADR-016 — Data in `webprobe/data/` subpackage (amends ADR-010 location detail)
+
+- **Status**: accepted (2026-12-22)
+- **Context**: ADR-010 decided embedded (not downloaded) data but named `techdetect.py` as its
+  home. Actual volume (~120 fingerprints, XSS/SQLi/LFI/cmd payload classes, ~50 error
+  signatures, leak regexes, probe paths) would bloat stage modules and mix data with stage
+  control flow (SOLID-S/O).
+- **Decision**: `webprobe/data/` package with `fingerprints.py`, `payloads.py`, `signatures.py`,
+  `exposure_paths.py` — pure data constants, no logic; stage modules import them. ADR-010's
+  core decision (embedded, zero runtime downloads) is **unchanged**; only the file location is
+  amended.
+- **Consequences**: extending coverage = editing data files (no control-flow edits); QA payload
+  audits grep one package; stage modules stay small.
+
+## ADR-017 — mmh3 in pure Python (no `mmh3` dependency)
+
+- **Status**: accepted (2026-12-22)
+- **Context**: spec §3 requires a favicon **mmh3** hash. Python has no MurmurHash3 in stdlib;
+  the `mmh3` package is a C-extension runtime dependency, which AGENTS.md forbids without an
+  ADR proving existing tools don't suffice — stdlib genuinely lacks it.
+- **Decision**: `webprobe/hashutil.py` implements MurmurHash3 x86_32 (~40 lines), validated
+  against published test vectors (empty input with seed 0 must yield 0; standard SMHasher
+  strings). Hash convention: `mmh3(base64(icon_bytes))`, seed 0 — Shodan-compatible, so
+  embedded hash fingerprints stay cross-checkable against public datasets.
+- **Consequences**: zero new dependencies; one small, vector-tested module; convention documented
+  so fingerprint authors hash identically.
+
+## ADR-018 — Spec §6/§7/§10 interpretation details
+
+- **Status**: accepted (2026-12-22)
+- **Context**: several spec details are underspecified but must be pinned before Development.
+- **Decision** (each lettered item is binding):
+  - **(a)** Stored-XSS "writable field" = `text|search|email|url|tel` inputs, `<textarea>`,
+    `<select>` — excludes password/file/hidden/button/checkbox/radio (values not persisted as
+    free text).
+  - **(b)** `--post` gates POST requests in `xss`/`sqli` (GET always tested); skipped POST
+    fields are listed in `ProbeResult.untested`. The crawl stage is GET-only in both modes
+    (read-only recon) — form *submission* happens only in payload stages.
+  - **(c)** `--no-time-based` disables the SQLi time branch **and** skips `cmdinj` (it is
+    time-based only), recorded as a skip reason.
+  - **(d)** Boolean thresholds (10% length delta / 0.90 similarity) are `RunConfig` fields, not
+    CLI flags — spec §10's CLI is exhaustive; new flags require Design.
+  - **(e)** `--threads` maps to a global asyncio request-concurrency semaphore (no OS
+    threads); similarity metric = stdlib `difflib.SequenceMatcher.ratio()`.
+  - **(f)** Info-leak scan surface = primary response body + exposure-probe response bodies
+    (crawl pages are scanned for links/params only; bodies are not retained — memory bound).
+  - **(g)** Open-redirect probe origin = `https://webprobe.invalid/` (RFC 2606 `.invalid` —
+    never resolves, no third-party contact). Favicon fetch is same-origin only.
+- **Consequences**: no silent behavior invention; every item has a direct unit test.
+
+## ADR-019 — Status classification gap: `ERROR` for reachable non-blocked 4xx / redirect-cap
+
+- **Status**: accepted (2026-12-22)
+- **Context**: spec §2 defines LIVE/REDIRECT/DOWN/TIMEOUT/BLOCKED but is silent on a final 404
+  (or 400/405/…) and on a redirect chain that never reaches 2xx within 10 hops. Every response
+  must classify (report tables are keyed on it).
+- **Decision**: add classification value `ERROR` = server reachable, final status not 2xx, not
+  blocked, not 5xx (i.e. other 4xx), or redirect cap/loop exceeded before any non-3xx final.
+  Precedence: transport errors → `TIMEOUT`/`DOWN` (DNS/conn/5xx) → blocked statuses
+  (401/403/429/999) or WAF signature → `BLOCKED` → 2xx → `REDIRECT`/`LIVE` → everything else
+  `ERROR`. `final_status` + `StatusResult.note` carry the detail (e.g. "redirect cap exceeded
+  at hop 10").
+- **Consequences**: all responses classifiable; `ERROR` is report-visible, so Design should
+  fold it into spec §2 at the next spec revision (flagged in the Architecture→Development
+  handoff).
+
 ## Rejected / deferred (recorded to avoid re-litigating)
 
 - **Ponytail, RTK**: do not exist in this environment (verified 2026-12-22) — cannot be audited or
@@ -126,3 +254,9 @@ Only decisions actually made are listed. Nothing here is speculative.
 - **Cross-origin crawling**: rejected always (not your site, not your permission).
 - **Stored-XSS skip or manual-only cleanup**: rejected — user chose auto-cleanup (ADR-005).
 - **Coverage gate in `check.sh`**: deferred until first source module exists (no code to cover yet).
+- **`--unsafe-destructive` payload data**: deferred — spec §11 lists destructive SQL as a
+  non-goal; v0.1 parses the flag and prints the warning banner but ships **no** destructive
+  payloads until an explicit user request (ADR-004).
+- **Subdomain-takeover hints (dangling CNAME)**: appears only in `references/original-plan.md`;
+  `references/spec.md` supersedes the original plan where they differ and does not include it —
+  out of scope for v0.1 (not an ADR; recorded here to prevent scope creep).
