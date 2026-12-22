@@ -370,11 +370,17 @@ def test_blocked_or_error_does_not_short_circuit(classification: Classification)
     report: Report = asyncio.run(run_all([target()], config, stage_factories=factories))
     assert status_stage.runs == 1
     assert tech_stage.runs == 1
-    assert report.targets[0].skipped == ()
+    # QA M1 finding 2: safe stages with no factory are recorded, never silent
+    skipped_names = [name for name, _reason in report.targets[0].skipped]
+    assert skipped_names == ["exposure", "cve", "crawl", "audit"]
+    assert all(
+        reason == "stage not implemented (no factory registered)"
+        for _name, reason in report.targets[0].skipped
+    )
 
 
-def test_stages_absent_from_factories_are_silent() -> None:
-    """M1 reality: only registered stages run; missing ones are simply absent."""
+def test_stages_absent_from_factories_are_recorded_as_skipped() -> None:
+    """QA M1 finding 2: unregistered stages must be visible, not silent."""
     status_stage = FakeStage("status", payload=status_payload())
     config = RunConfig(mode="safe")
 
@@ -382,7 +388,12 @@ def test_stages_absent_from_factories_are_silent() -> None:
         run_all([target()], config, stage_factories={"status": status_stage})
     )
     assert [result.stage for result in report.targets[0].stages] == ["status"]
-    assert report.targets[0].skipped == ()
+    skipped_names = [name for name, _reason in report.targets[0].skipped]
+    assert skipped_names == ["techdetect", "exposure", "cve", "crawl", "audit"]
+    assert all(
+        reason == "stage not implemented (no factory registered)"
+        for _name, reason in report.targets[0].skipped
+    )
 
 
 # ---- prod-guard (ADR-013) ------------------------------------------------------

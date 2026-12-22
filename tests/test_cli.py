@@ -3,6 +3,7 @@ exit codes 0/1/2/3 (ADR-013), unsafe banner (ADR-004), report paths (A08)."""
 
 from __future__ import annotations
 
+import io
 import json
 import subprocess
 import sys
@@ -14,7 +15,7 @@ from test_pipeline import FakeStage, make_finding, status_payload
 from webprobe import __version__
 from webprobe.cli import build_config, build_parser, load_targets, main, parse_target
 from webprobe.fetcher import Fetcher
-from webprobe.models import ExitCode, RunConfig, Severity, StageName, Target, TechResult
+from webprobe.models import ExitCode, Report, RunConfig, Severity, StageName, Target, TechResult
 from webprobe.pipeline import StageFactory, UsageError
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -189,6 +190,46 @@ def test_load_targets_bad_line_is_usage_error(tmp_path: Path) -> None:
     targets_file.write_text("example.com\nnot a domain\n", encoding="utf-8")
     with pytest.raises(UsageError, match="invalid host"):
         load_targets(targets_file, [])
+
+
+# ---- load_targets: dedupe (QA M1 finding 4) ------------------------------------
+
+
+def test_load_targets_dedupes_exact_duplicates() -> None:
+    loaded = load_targets(None, ["example.com", "example.com", "example.com"])
+    assert len(loaded) == 1
+    assert loaded[0].raw == "example.com"  # first occurrence wins
+
+
+def test_load_targets_dedupes_scheme_variant_duplicates() -> None:
+    # bare (scheme=None → https-first) and explicit https are the same target
+    loaded = load_targets(None, ["example.com", "https://example.com"])
+    assert len(loaded) == 1
+    assert loaded[0].raw == "example.com"  # first occurrence wins
+    reversed_order = load_targets(None, ["https://example.com", "example.com"])
+    assert len(reversed_order) == 1
+    assert reversed_order[0].raw == "https://example.com"  # first occurrence wins
+
+
+def test_load_targets_dedupe_preserves_first_occurrence_order() -> None:
+    loaded = load_targets(
+        None, ["b.example.com", "a.example.com", "b.example.com", "c.example.com"]
+    )
+    assert [t.host for t in loaded] == ["b.example.com", "a.example.com", "c.example.com"]
+
+
+def test_load_targets_dedupes_across_file_and_positional(tmp_path: Path) -> None:
+    targets_file = tmp_path / "targets.txt"
+    targets_file.write_text("example.com\nother.example.com\n", encoding="utf-8")
+    loaded = load_targets(targets_file, ["https://example.com", "pos.example.com"])
+    assert [t.host for t in loaded] == ["example.com", "pos.example.com", "other.example.com"]
+    assert loaded[0].raw == "https://example.com"  # positional merged first, then deduped
+
+
+def test_load_targets_keeps_explicit_http_distinct() -> None:
+    # explicit http probes a different scheme than https-first — not a duplicate
+    loaded = load_targets(None, ["http://example.com", "https://example.com"])
+    assert len(loaded) == 2
 
 
 # ---- build_config: defaults + flags --------------------------------------------
@@ -422,6 +463,97 @@ def test_report_write_failure_exits_3(
     exit_code = main(["example.com"])
     assert exit_code == int(ExitCode.FAILURE)
     assert "report write failed" in capsys.readouterr().err
+
+
+# ---- report output robustness (QA M1 finding 1) ---------------------------------
+
+
+def test_terminal_output_is_encoding_robust(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Non-UTF-8 stdout must not raise; exit code must match report.json.
+
+    In-process reproduction of QA's ``LC_ALL=C PYTHONUTF8=0`` repro: swap in an
+    ascii-only stdout. The terminal writer replaces unencodable characters
+    (em-dash → ``?``) instead of raising ``UnicodeEncodeError``, which used to
+    escape as a traceback with exit 1 while report.json embedded exit 0.
+    """
+    monkeypatch.chdir(tmp_path)
+    raw_out = io.BytesIO()
+    ascii_stdout = io.TextIOWrapper(raw_out, encoding="ascii", newline="", write_through=True)
+    monkeypatch.setattr(sys, "stdout", ascii_stdout)
+    exit_code = main(["example.com"])  # must return, not raise/traceback
+    assert exit_code == int(ExitCode.OK)
+    output = raw_out.getvalue().decode("ascii")
+    assert "webprobe" in output
+    assert "exit code: 0" in output
+    data = json.loads((tmp_path / "reports" / "out" / "report.json").read_text(encoding="utf-8"))
+    assert data["exit_code"] == exit_code  # artifact and process agree
+
+
+def test_terminal_report_failure_exits_3_without_traceback(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Unexpected terminal-print failure → one stderr line + exit 3, no traceback."""
+    monkeypatch.chdir(tmp_path)
+
+    def boom(report: Report) -> None:
+        raise RuntimeError("terminal exploded")
+
+    monkeypatch.setattr("webprobe.cli._print_terminal", boom)
+    exit_code = main(["example.com"])
+    assert exit_code == int(ExitCode.FAILURE)
+    err = capsys.readouterr().err
+    assert "terminal report failed" in err
+    assert "terminal exploded" in err
+    assert "Traceback" not in err
+    # report.json was written first and embeds the computed exit code —
+    # the accepted post-write divergence documented in cli.main (ADR-013)
+    data = json.loads((tmp_path / "reports" / "out" / "report.json").read_text(encoding="utf-8"))
+    assert data["exit_code"] == int(ExitCode.OK)
+
+
+def test_json_write_unexpected_failure_exits_3_without_traceback(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Non-OSError report-write failure → one stderr line + exit 3, no traceback."""
+    monkeypatch.chdir(tmp_path)
+
+    def boom(report: Report, out_dir: Path) -> None:
+        raise ValueError("json exploded")
+
+    monkeypatch.setattr("webprobe.cli._write_json", boom)
+    exit_code = main(["example.com"])
+    assert exit_code == int(ExitCode.FAILURE)
+    err = capsys.readouterr().err
+    assert "report write failed" in err
+    assert "json exploded" in err
+    assert "Traceback" not in err
+
+
+# ---- honest no-op reporting (QA M1 finding 2) ------------------------------------
+
+
+def test_no_stages_ran_warns_on_stderr(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Zero-stage run (pre-M2, no factories) must not read as clean."""
+    monkeypatch.chdir(tmp_path)
+    exit_code = main(["example.com"])
+    assert exit_code == int(ExitCode.OK)  # exit semantics unchanged (ADR-013)
+    err = capsys.readouterr().err
+    assert "no stages ran" in err
+    assert "stage factories not registered" in err
+
+
+def test_no_warning_when_a_stage_ran(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    stage = FakeStage("status", payload=status_payload())
+    exit_code = main(["example.com"], stage_factories={"status": stage})
+    assert exit_code == int(ExitCode.OK)
+    assert "no stages ran" not in capsys.readouterr().err
 
 
 def test_techdetect_factory_runs_without_network(

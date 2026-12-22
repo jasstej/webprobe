@@ -3,7 +3,10 @@ report assembly, exit codes (architecture §4, ADR-012/013/015).
 
 The stage *gating* logic (:func:`enabled_stages`) is a pure function — the
 single place mode gating lives. Stage modules that do not exist yet are simply
-absent from ``stage_factories``; M2 slots them in without touching this logic.
+absent from ``stage_factories`` and are recorded per target in
+``TargetReport.skipped`` (never silent — QA M1 finding 2); M2 slots them in
+without touching this logic. The "no stages ran" stderr warning is emitted by
+``cli.main`` (prints live in cli/report modules per pyproject T20 policy).
 """
 
 from __future__ import annotations
@@ -192,7 +195,10 @@ async def _run_target(
             continue
         stage = instances.get(name)
         if stage is None:
-            continue  # stage not implemented yet (M1) — M2 registers it
+            # QA M1 finding 2: an unregistered stage is recorded, never silent —
+            # the CLI additionally warns when a run executes zero stages.
+            skipped.append((name, "stage not implemented (no factory registered)"))
+            continue
         if config.mode == "full" and name in _PAYLOAD_STAGES and not guard_checked:
             guard_checked = True
             # ADR-013: prod-guard after status, before the first payload stage

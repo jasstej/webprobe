@@ -15,6 +15,7 @@ import sys
 from collections.abc import Mapping, Sequence
 from dataclasses import asdict
 from pathlib import Path
+from typing import TextIO
 from urllib.parse import urlsplit
 
 from webprobe import __version__
@@ -70,7 +71,8 @@ def parse_target(raw: str) -> Target:
 
 def load_targets(targets_file: Path | None, cli_targets: Sequence[str]) -> tuple[Target, ...]:
     """Combine ``-t`` file lines (full-line ``#`` comments skipped) + positional
-    targets, normalized via :func:`parse_target`. Usage problems → UsageError."""
+    targets, normalized via :func:`parse_target`, then deduplicated
+    first-occurrence-wins (QA M1 finding 4). Usage problems → UsageError."""
     raws: list[str] = list(cli_targets)
     if targets_file is not None:
         try:
@@ -90,7 +92,33 @@ def load_targets(targets_file: Path | None, cli_targets: Sequence[str]) -> tuple
             raise UsageError(str(exc)) from exc
     if not parsed:
         raise UsageError("no targets given (use -t FILE and/or positional targets)")
-    return tuple(parsed)
+    return _dedupe_targets(parsed)
+
+
+def _dedupe_targets(targets: Sequence[Target]) -> tuple[Target, ...]:
+    """Drop duplicate targets, keeping the first occurrence (QA M1 finding 4).
+
+    Keyed on the *parsed* target's identity rather than the raw string, so
+    ``example.com`` and ``https://example.com`` collapse to one entry.
+    ``scheme=None`` means "try https first", so it dedupes against explicit
+    ``https``; explicit ``http`` stays distinct (it probes a different scheme).
+    """
+    seen: set[tuple[str, str, int | None, str, str, str]] = set()
+    unique: list[Target] = []
+    for target in targets:
+        key = (
+            target.scheme or "https",
+            target.host,
+            target.port,
+            target.path,
+            target.query,
+            target.fragment,
+        )
+        if key in seen:
+            continue
+        seen.add(key)
+        unique.append(target)
+    return tuple(unique)
 
 
 # ---- configuration ----------------------------------------------------------
@@ -263,11 +291,28 @@ def main(
     except Exception as exc:  # unhandled runtime failure → exit 3 (ADR-013)
         print(f"webprobe: runtime failure: {exc}", file=sys.stderr)
         return int(ExitCode.FAILURE)
+    # QA M1 finding 2: a run where no stage executed (pre-M2: stage factories
+    # not registered) must not read as clean. Exit semantics are unchanged
+    # (ADR-013) — the run says so out loud on stderr instead.
+    if report.targets and all(not item.stages for item in report.targets):
+        _safe_print(
+            "webprobe: no stages ran — stage factories not registered (pre-M2 skeleton)",
+            sys.stderr,
+        )
     try:
         _write_json(report, config.out_dir)
+    except Exception as exc:  # OSError or unexpected → exit 3 (ADR-013)
+        _safe_print(f"webprobe: report write failed: {exc}", sys.stderr)
+        return int(ExitCode.FAILURE)
+    try:
         _print_terminal(report)
-    except OSError as exc:
-        print(f"webprobe: report write failed: {exc}", file=sys.stderr)
+    except Exception as exc:  # unexpected → exit 3 (ADR-013)
+        # ADR-013: report.json was already written above with the computed exit
+        # code. If only the terminal print fails afterwards, the artifact stands
+        # and the process exits 3 (runtime failure); that artifact/exit
+        # divergence is accepted here — the write succeeded and is authoritative,
+        # and the failure is reported as one line on stderr (never a traceback).
+        _safe_print(f"webprobe: terminal report failed: {exc}", sys.stderr)
         return int(ExitCode.FAILURE)
     return int(report.exit_code)
 
@@ -280,6 +325,26 @@ def _print_unsafe_banner() -> None:
         "report only.",
         file=sys.stderr,
     )
+
+
+def _safe_print(text: str, file: TextIO | None = None) -> None:
+    """Write ``text`` + newline, encoding-robustly (QA M1 finding 1).
+
+    Under a non-UTF-8 stream (e.g. ``LC_ALL=C PYTHONUTF8=0``) target- or
+    brand-derived characters (the em-dash in the terminal table) raise
+    ``UnicodeEncodeError`` on ``print`` and escape as a traceback with a
+    mismatched exit code. Re-encode with ``errors="replace"`` so report output
+    can never raise on stdout/stderr.
+    """
+    stream = sys.stdout if file is None else file
+    line = text + "\n"
+    try:
+        stream.write(line)
+    except UnicodeEncodeError:
+        # TextIOWrapper encodes the whole line before touching the buffer, so
+        # nothing was written yet — retry with replacement characters.
+        encoding = stream.encoding or "ascii"
+        stream.write(line.encode(encoding, errors="replace").decode(encoding))
 
 
 # ---- placeholder writers (M4 replaces these with webprobe/report/) ----------
@@ -308,14 +373,14 @@ def _sanitize(text: str) -> str:
 
 
 def _print_terminal(report: Report) -> None:
-    print(f"webprobe {report.version} — mode: {report.mode} — started {report.started_at}")
-    print(f"{'TARGET':<44} {'STATUS':<10} {'TECH':>4} {'CVE':>4} {'FINDINGS':>8}")
+    _safe_print(f"webprobe {report.version} — mode: {report.mode} — started {report.started_at}")
+    _safe_print(f"{'TARGET':<44} {'STATUS':<10} {'TECH':>4} {'CVE':>4} {'FINDINGS':>8}")
     for target_report in report.targets:
         host = _sanitize(target_report.target.authority)[:44]
         status = (
             str(target_report.status.classification) if target_report.status is not None else "-"
         )
-        print(
+        _safe_print(
             f"{host:<44} {status:<10} {len(target_report.tech):>4} "
             f"{len(target_report.cves):>4} {len(target_report.findings):>8}"
         )
@@ -326,7 +391,9 @@ def _print_terminal(report: Report) -> None:
         if entry.status == "needs_manual"
     ]
     if manual:
-        print("NEEDS_MANUAL_CLEANUP:")
+        _safe_print("NEEDS_MANUAL_CLEANUP:")
         for entry in manual:
-            print(f"  {_sanitize(entry.marker)} — {_sanitize(entry.url)}#{_sanitize(entry.field)}")
-    print(f"exit code: {int(report.exit_code)}")
+            _safe_print(
+                f"  {_sanitize(entry.marker)} — {_sanitize(entry.url)}#{_sanitize(entry.field)}"
+            )
+    _safe_print(f"exit code: {int(report.exit_code)}")
