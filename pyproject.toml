@@ -39,7 +39,7 @@ ignore = [
 
 [tool.ruff.lint.per-file-ignores]
 "webprobe/cli.py" = ["T20"]
-"webprobe/report.py" = ["T20"]
+"webprobe/report/terminal.py" = ["T20"]
 "tests/*" = ["T20"]
 
 [tool.ruff.lint.isort]

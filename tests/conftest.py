@@ -33,6 +33,7 @@ class FakeFetcher:
     def __init__(self, results: Sequence[FetchResult] | None = None) -> None:
         self._results: list[FetchResult] = list(results) if results else []
         self.calls: list[tuple[str, str]] = []
+        self.last_meta: dict[str, str | None] = {}
 
     async def get(
         self,
@@ -40,9 +41,14 @@ class FakeFetcher:
         *,
         origin_policy: OriginPolicy = OriginPolicy.ANY,
         max_redirects: int = 10,
+        param: str | None = None,
+        payload: str | None = None,
+        body: str | None = None,
+        headers: Mapping[str, str] | None = None,
     ) -> FetchResult:
         del origin_policy, max_redirects
         self.calls.append(("GET", url))
+        self.last_meta = {"param": param, "payload": payload, "body": body}
         return self._next(url)
 
     async def post_form(
@@ -52,9 +58,14 @@ class FakeFetcher:
         *,
         origin_policy: OriginPolicy = OriginPolicy.ANY,
         max_redirects: int = 10,
+        param: str | None = None,
+        payload: str | None = None,
+        body: str | None = None,
+        headers: Mapping[str, str] | None = None,
     ) -> FetchResult:
         del data, origin_policy, max_redirects
         self.calls.append(("POST", url))
+        self.last_meta = {"param": param, "payload": payload, "body": body}
         return self._next(url)
 
     async def post_json(
@@ -63,9 +74,14 @@ class FakeFetcher:
         payload: Mapping[str, object],
         *,
         max_redirects: int = 10,
+        param: str | None = None,
+        payload_audit: str | None = None,
+        body: str | None = None,
+        headers: Mapping[str, str] | None = None,
     ) -> FetchResult:
         del payload, max_redirects
         self.calls.append(("POST", url))
+        self.last_meta = {"param": param, "payload": payload_audit, "body": body}
         return self._next(url)
 
     def _next(self, url: str) -> FetchResult:

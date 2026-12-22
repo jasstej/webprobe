@@ -2,7 +2,7 @@
 
 > Only verified facts. Update whenever state changes. Never write speculation here.
 
-Last verified: **2026-12-22** (by foundation initialization session)
+Last verified: **2026-12-23** (M2 implementation session)
 
 ## Status
 
@@ -11,7 +11,7 @@ Last verified: **2026-12-22** (by foundation initialization session)
 | Foundation (docs, configs, gates, roles) | ✅ complete — see Readiness Report in session log |
 | Architecture (`references/architecture.md`, ADR-012..019 in `DECISIONS.md`) | ✅ complete 2026-12-22 — parent-verified: tree clean of non-`.md` changes, `./check.sh` ALL GATES PASSED |
 | Milestone 1 core (`models`, `fetcher`, `pipeline`, `cli`, `__main__`, `hashutil` + tests) | ✅ complete 2026-12-22 — `./check.sh` ALL GATES PASSED, 160 tests green |
-| Feature development (stage modules, `data/`, `report/`) | ⬜ not started — `webprobe/` has M1 modules only; stage factory map empty by design |
+| Feature development (stage modules, `data/`, `report/`) | ✅ complete 2026-12-23 — 10 stage modules (`status`…`cmdinj`), `webprobe/data/` (6 modules), `webprobe/report/` package (terminal/json/html), cli factory wiring; `./check.sh` ALL GATES PASSED with 176 tests; end-to-end safe+full runs on a local HTTP server all 10 stages ok. Changes **uncommitted** (no commit/push authorized). |
 | First release | ⬜ not started |
 
 ## Environment (verified by command)
@@ -64,13 +64,24 @@ Least-privilege enforcement verified live 2026-12-22: `sudo -n true` → `permis
 - **Project agents**: five roles defined in `.opencode/agents/` (design, architecture, development,
   qa, deployment) — frontmatter verified against V2 agents docs.
 
+## M2 verification (verified 2026-12-23, real tool output)
+
+- `./check.sh` → `ALL GATES PASSED`, `176 passed` (ruff format/check, mypy strict, bandit, pytest).
+- End-to-end against a local `http.server` (127.0.0.1:8099): safe and full runs both produce
+  `report.json` + `report.html`; all 10 stages `ok=True` (xss/sqli/lfi/cmdinj execute in full
+  mode, 0 findings on the static page); cve no-tech now `ok=True` (was false before ADR-022).
+- Exit code semantics per ADR-019: safe/full on the static page exit 1 because 6 LOW audit
+  findings + 1 INFO exposure finding exist (LOW is non-info). This is intended, not a defect.
+- Report writers: JSON 1:1 keys, HTML single-escaped (script payload appears escaped), terminal
+  ASCII-safe under `LC_ALL=C`/`PYTHONUTF8=0` (covered by tests).
+
 ## Known gaps / TODO
 
-- No source code yet → **changed 2026-12-22**: M1 core modules exist (`webprobe/{models,fetcher,pipeline,cli,hashutil,__main__}.py`,
-  tests at 160 green). Stage modules (`status`…`cmdinj`), `data/` payloads, and `report/` HTML writers
-  are still absent; `stage_factories` is empty until M2 registers them.
-- M1 wiring points for M2: status stage must write `PriorResults.primary` directly (no channel through
-  `StageResult`); `StageFactory` signature will need osv/nvd clients for the cve stage (ADR pending).
+- M2 changes are **uncommitted**; commit/push require explicit user authorization (operator policy).
+- Coverage gate remains deferred by decision (`check.sh` has no `--cov`); source now exists, so
+  the first release should add it (tracked, not re-opened here).
+- `webprobe/report.py` no longer exists; `pyproject.toml` still lists it in ruff per-file-ignores
+  (stale, harmless).
 - `pyproject.toml` now has `pythonpath = ["."]` under pytest config (M1, needed to import package in tests)
   and `[project.scripts] webprobe = "webprobe.cli:main"` (architecture §10).
 - First release not tagged; `CHANGELOG.md` will be created by Deployment at first release.

@@ -264,6 +264,43 @@ Only decisions actually made are listed. Nothing here is speculative.
 - **Consequences**: M2 implements both; A09 complete for XSS/SQLi/LFI/cmdi stages; M1 tests
   unchanged (defaults preserve behavior).
 
+## ADR-021 — Fetcher explicit headers + CORS/origin probes + CVE ecosystem data
+
+- **Status**: accepted (2026-12-22)
+- **Context**: the audit stage must send an `Origin` header for CORS probes and test
+  open-redirect parameters with a controlled `Referer`; the narrow `Fetcher` protocol
+  (ADR-012/§3) carried no headers. ADR-016 also placed all detection data in
+  `webprobe/data/`, but the OSV ecosystem map is product→ecosystem data that belongs
+  there alongside fingerprints/payloads/signatures.
+- **Decision**: (a) `Fetcher.get/post_form/post_json` gain optional `headers:
+  Mapping[str, str] | None`, forwarded to the single httpx request; defaults None keep
+  M1 behavior byte-identical. Audit gains CORS/origin probes using `Origin: https://webprobe.invalid/`
+  (RFC 2606, never resolved). (b) Add `webprobe/data/cve_ecosystems.py` (pure data) mapping
+  detected products to OSV ecosystems, with an explicit "no ecosystem" case for servers
+  that fall through to the NVD keyword fallback (ADR-008).
+- **Consequences**: report schema unchanged (no new `Report`/finding fields); A09 audit
+  still records URL/method/status/body; one new pure-data module. No new dependencies.
+
+## ADR-022 — M2 stage implementation: report package, no-tech CVE, TLS scope, atomic writes
+
+- **Status**: accepted (2026-12-23)
+- **Context**: M2 implements the architecture's 28 modules. Four choices were needed beyond the
+  existing ADRs and had no approved spec text: how the report writers package dispatches, what a
+  CVE stage does when no tech was detected, when TLS probing is meaningful, and how the three
+  report writes are ordered/failed.
+- **Decision**: (a) `webprobe/report/` is a package with `write_all(report, out_dir)` writing
+  JSON, HTML, then terminal (terminal is last and pure stdout); JSON and HTML are written before
+  terminal so a terminal failure still leaves artifacts, and any write failure exits 3 with one
+  stderr line (ADR-013). (b) `CveStage` returns `ok=True` with an empty `CveResult` when
+  `ctx.prior.tech` is empty — "nothing to look up" is a successful no-op, not a stage error
+  (the previous `ok=False` made every no-tech target show a cve failure in report.json). (c)
+  TLS probing runs only for `https` primaries; an `http` primary gets no TLS handshake finding
+  (otherwise every http target would report a bogus TLS failure). (d) Report writing is atomic
+  per call: `write_all` writes JSON then HTML then terminal; a failure propagates and cli exits 3
+  without claiming success.
+- **Consequences**: report schema unchanged; no new dependencies; `check.sh` stays the gate.
+  Exit 1 still fires on LOW findings per ADR-019 (verified on the local e2e page).
+
 ## Rejected / deferred (recorded to avoid re-litigating)
 
 - **Ponytail, RTK**: do not exist in this environment (verified 2026-12-22) — cannot be audited or

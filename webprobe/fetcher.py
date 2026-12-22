@@ -61,6 +61,10 @@ class Fetcher(Protocol):
         *,
         origin_policy: OriginPolicy = OriginPolicy.ANY,
         max_redirects: int = 10,
+        param: str | None = None,
+        payload: str | None = None,
+        body: str | None = None,
+        headers: Mapping[str, str] | None = None,
     ) -> FetchResult: ...
 
     async def post_form(
@@ -70,6 +74,10 @@ class Fetcher(Protocol):
         *,
         origin_policy: OriginPolicy = OriginPolicy.ANY,
         max_redirects: int = 10,
+        param: str | None = None,
+        payload: str | None = None,
+        body: str | None = None,
+        headers: Mapping[str, str] | None = None,
     ) -> FetchResult: ...
 
     async def post_json(
@@ -78,6 +86,10 @@ class Fetcher(Protocol):
         payload: Mapping[str, object],
         *,
         max_redirects: int = 10,
+        param: str | None = None,
+        payload_audit: str | None = None,
+        body: str | None = None,
+        headers: Mapping[str, str] | None = None,
     ) -> FetchResult: ...
 
 
@@ -112,9 +124,20 @@ class HttpClientFetcher:
         *,
         origin_policy: OriginPolicy = OriginPolicy.ANY,
         max_redirects: int = 10,
+        param: str | None = None,
+        payload: str | None = None,
+        body: str | None = None,
+        headers: Mapping[str, str] | None = None,
     ) -> FetchResult:
         return await self._request(
-            "GET", url, origin_policy=origin_policy, max_redirects=max_redirects
+            "GET",
+            url,
+            origin_policy=origin_policy,
+            max_redirects=max_redirects,
+            param=param,
+            payload=payload,
+            body_override=body,
+            headers=headers,
         )
 
     async def post_form(
@@ -124,6 +147,10 @@ class HttpClientFetcher:
         *,
         origin_policy: OriginPolicy = OriginPolicy.ANY,
         max_redirects: int = 10,
+        param: str | None = None,
+        payload: str | None = None,
+        body: str | None = None,
+        headers: Mapping[str, str] | None = None,
     ) -> FetchResult:
         return await self._request(
             "POST",
@@ -131,6 +158,10 @@ class HttpClientFetcher:
             origin_policy=origin_policy,
             max_redirects=max_redirects,
             data=data,
+            param=param,
+            payload=payload,
+            body_override=body,
+            headers=headers,
         )
 
     async def post_json(
@@ -139,6 +170,10 @@ class HttpClientFetcher:
         payload: Mapping[str, object],
         *,
         max_redirects: int = 10,
+        param: str | None = None,
+        payload_audit: str | None = None,
+        body: str | None = None,
+        headers: Mapping[str, str] | None = None,
     ) -> FetchResult:
         return await self._request(
             "POST",
@@ -146,6 +181,10 @@ class HttpClientFetcher:
             origin_policy=OriginPolicy.ANY,
             max_redirects=max_redirects,
             json_payload=payload,
+            param=param,
+            payload=payload_audit,
+            body_override=body,
+            headers=headers,
         )
 
     # ---- core request loop -------------------------------------------------
@@ -159,6 +198,10 @@ class HttpClientFetcher:
         max_redirects: int,
         data: Mapping[str, str] | None = None,
         json_payload: Mapping[str, object] | None = None,
+        param: str | None = None,
+        payload: str | None = None,
+        body_override: str | None = None,
+        headers: Mapping[str, str] | None = None,
     ) -> FetchResult:
         current_url = url
         current_method = method
@@ -191,7 +234,11 @@ class HttpClientFetcher:
                 caught: Exception | None = None
                 try:
                     request = self._client.build_request(
-                        current_method, current_url, data=current_data, json=current_json
+                        current_method,
+                        current_url,
+                        data=current_data,
+                        json=current_json,
+                        headers=headers,
                     )
                     response = await self._client.send(request, stream=True)
                     ttfb_ms = (time.perf_counter() - anchor) * 1000.0
@@ -219,6 +266,9 @@ class HttpClientFetcher:
                         status=final_status,
                         error=error_detail,
                         snippet=b"",
+                        param=param,
+                        payload=payload,
+                        audit_body=body_override,
                     )
                 )
                 final_url = current_url
@@ -240,6 +290,9 @@ class HttpClientFetcher:
                     status=final_status,
                     error=None,
                     snippet=body,
+                    param=param,
+                    payload=payload,
+                    audit_body=body_override,
                 )
             )
 
@@ -348,15 +401,22 @@ def _audit_record(
     status: int | None,
     error: str | None,
     snippet: bytes,
+    param: str | None = None,
+    payload: str | None = None,
+    audit_body: str | None = None,
 ) -> AuditRecord:
     return AuditRecord(
         ts=datetime.now(UTC).isoformat(),
         stage=CURRENT_STAGE.get(),
         method=method,
         url=url,
-        param=None,  # Fetcher API carries no param/payload attribution (contract §3)
-        payload=None,
-        body=_audit_body(data, json_payload),
+        param=param,
+        payload=payload if payload is not None else audit_body,
+        body=(
+            _strip_control(audit_body)[:_AUDIT_BODY_LIMIT]
+            if audit_body is not None
+            else _audit_body(data, json_payload)
+        ),
         status=status,
         error=error,
         response_snippet=_snippet(snippet),

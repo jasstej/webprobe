@@ -9,18 +9,30 @@ from __future__ import annotations
 
 import argparse
 import asyncio
-import json
 import re
 import sys
 from collections.abc import Mapping, Sequence
-from dataclasses import asdict
 from pathlib import Path
 from typing import TextIO
 from urllib.parse import urlsplit
 
 from webprobe import __version__
-from webprobe.models import ExitCode, Report, RunConfig, StageName, Target
-from webprobe.pipeline import StageFactory, UsageError, run_all
+from webprobe.audit import AuditStage
+from webprobe.cmdinj import CmdInjectionStage
+from webprobe.crawl import CrawlStage
+from webprobe.cve import CveStage
+from webprobe.exposure import ExposureStage
+from webprobe.fetcher import Fetcher
+from webprobe.lfi import LfiStage
+from webprobe.models import ExitCode, RunConfig, StageName, Target
+from webprobe.nvd_client import NvdClient
+from webprobe.osv_client import OsvClient
+from webprobe.pipeline import Stage, StageFactory, UsageError, run_all
+from webprobe.report import write_all
+from webprobe.sqli import SqlmapStage
+from webprobe.status import StatusStage
+from webprobe.techdetect import TechDetectStage
+from webprobe.xss import XssStage
 
 _SCHEME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*://")
 
@@ -276,12 +288,13 @@ def main(
         return int(ExitCode.USAGE)
     if config.unsafe_destructive:
         _print_unsafe_banner()
+    factories = stage_factories if stage_factories is not None else _default_stage_factories()
     try:
         report = asyncio.run(
             run_all(
                 targets,
                 config,
-                stage_factories=stage_factories,
+                stage_factories=factories,
                 is_tty=is_tty,
             )
         )
@@ -291,30 +304,38 @@ def main(
     except Exception as exc:  # unhandled runtime failure → exit 3 (ADR-013)
         print(f"webprobe: runtime failure: {exc}", file=sys.stderr)
         return int(ExitCode.FAILURE)
-    # QA M1 finding 2: a run where no stage executed (pre-M2: stage factories
-    # not registered) must not read as clean. Exit semantics are unchanged
-    # (ADR-013) — the run says so out loud on stderr instead.
+    # A run where no stage executed must not read as clean (QA M1 finding 2).
     if report.targets and all(not item.stages for item in report.targets):
         _safe_print(
-            "webprobe: no stages ran — stage factories not registered (pre-M2 skeleton)",
+            "webprobe: no stages ran — check stage registration",
             sys.stderr,
         )
     try:
-        _write_json(report, config.out_dir)
+        write_all(report, config.out_dir)
     except Exception as exc:  # OSError or unexpected → exit 3 (ADR-013)
         _safe_print(f"webprobe: report write failed: {exc}", sys.stderr)
         return int(ExitCode.FAILURE)
-    try:
-        _print_terminal(report)
-    except Exception as exc:  # unexpected → exit 3 (ADR-013)
-        # ADR-013: report.json was already written above with the computed exit
-        # code. If only the terminal print fails afterwards, the artifact stands
-        # and the process exits 3 (runtime failure); that artifact/exit
-        # divergence is accepted here — the write succeeded and is authoritative,
-        # and the failure is reported as one line on stderr (never a traceback).
-        _safe_print(f"webprobe: terminal report failed: {exc}", sys.stderr)
-        return int(ExitCode.FAILURE)
     return int(report.exit_code)
+
+
+def _default_stage_factories() -> Mapping[StageName, StageFactory]:
+    """Register every implemented stage; cve builds its OSV/NVD clients once."""
+
+    def _cve(fetcher: Fetcher, config: RunConfig) -> Stage:
+        return CveStage(config, OsvClient(fetcher), NvdClient(fetcher))
+
+    return {
+        "status": lambda fetcher, config: StatusStage(fetcher, config),
+        "techdetect": lambda fetcher, config: TechDetectStage(fetcher, config),
+        "exposure": lambda fetcher, config: ExposureStage(fetcher, config),
+        "cve": _cve,
+        "crawl": lambda fetcher, config: CrawlStage(fetcher, config),
+        "audit": lambda fetcher, config: AuditStage(fetcher, config),
+        "xss": lambda fetcher, config: XssStage(fetcher, config),
+        "sqli": lambda fetcher, config: SqlmapStage(fetcher, config),
+        "lfi": lambda fetcher, config: LfiStage(fetcher, config),
+        "cmdinj": lambda fetcher, config: CmdInjectionStage(fetcher, config),
+    }
 
 
 def _print_unsafe_banner() -> None:
@@ -345,55 +366,3 @@ def _safe_print(text: str, file: TextIO | None = None) -> None:
         # nothing was written yet — retry with replacement characters.
         encoding = stream.encoding or "ascii"
         stream.write(line.encode(encoding, errors="replace").decode(encoding))
-
-
-# ---- placeholder writers (M4 replaces these with webprobe/report/) ----------
-
-
-def _write_json(report: Report, out_dir: Path) -> None:
-    out_dir.mkdir(parents=True, exist_ok=True)
-    path = out_dir / "report.json"
-    payload = json.dumps(asdict(report), indent=2, default=_json_default)
-    path.write_text(payload + "\n", encoding="utf-8")
-
-
-def _json_default(obj: object) -> object:
-    if isinstance(obj, frozenset):
-        return sorted(str(item) for item in obj)
-    if isinstance(obj, Path):
-        return str(obj)
-    if isinstance(obj, bytes):
-        return obj.decode("utf-8", errors="replace")
-    return str(obj)
-
-
-def _sanitize(text: str) -> str:
-    """Strip control chars from target-derived strings before printing (CWE-150)."""
-    return "".join(ch for ch in text if ch.isprintable())
-
-
-def _print_terminal(report: Report) -> None:
-    _safe_print(f"webprobe {report.version} — mode: {report.mode} — started {report.started_at}")
-    _safe_print(f"{'TARGET':<44} {'STATUS':<10} {'TECH':>4} {'CVE':>4} {'FINDINGS':>8}")
-    for target_report in report.targets:
-        host = _sanitize(target_report.target.authority)[:44]
-        status = (
-            str(target_report.status.classification) if target_report.status is not None else "-"
-        )
-        _safe_print(
-            f"{host:<44} {status:<10} {len(target_report.tech):>4} "
-            f"{len(target_report.cves):>4} {len(target_report.findings):>8}"
-        )
-    manual = [
-        entry
-        for target_report in report.targets
-        for entry in target_report.cleanup
-        if entry.status == "needs_manual"
-    ]
-    if manual:
-        _safe_print("NEEDS_MANUAL_CLEANUP:")
-        for entry in manual:
-            _safe_print(
-                f"  {_sanitize(entry.marker)} — {_sanitize(entry.url)}#{_sanitize(entry.field)}"
-            )
-    _safe_print(f"exit code: {int(report.exit_code)}")

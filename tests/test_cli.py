@@ -366,9 +366,20 @@ def test_out_dir_outside_reports_via_main_exits_2(
     assert main(["example.com", "-o", str(tmp_path / "elsewhere")]) == int(ExitCode.USAGE)
 
 
+def _no_findings_factories() -> dict[StageName, StageFactory]:
+    """Fake stages for clean-run assertions: no network, no findings."""
+    return {
+        "status": FakeStage("status", payload=status_payload()),
+        "techdetect": FakeStage("techdetect", payload=TechResult(matches=(), favicon_hash=None)),
+        "exposure": FakeStage("exposure"),
+        "crawl": FakeStage("crawl"),
+        "audit": FakeStage("audit"),
+    }
+
+
 def test_clean_run_exits_0_and_writes_json(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.chdir(tmp_path)
-    exit_code = main(["example.com"])
+    exit_code = main(["example.com"], stage_factories=_no_findings_factories())
     assert exit_code == int(ExitCode.OK)
     report_path = tmp_path / "reports" / "out" / "report.json"
     assert report_path.is_file()
@@ -402,7 +413,10 @@ def test_unsafe_destructive_banner_printed(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     monkeypatch.chdir(tmp_path)
-    exit_code = main(["example.com", "--unsafe-destructive"])
+    exit_code = main(
+        ["example.com", "--unsafe-destructive"],
+        stage_factories=_no_findings_factories(),
+    )
     captured = capsys.readouterr()
     assert "WARNING" in captured.err
     assert "ADR-004" in captured.err
@@ -423,7 +437,7 @@ def test_targets_file_via_main(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) 
     monkeypatch.chdir(tmp_path)
     targets_file = tmp_path / "t.txt"
     targets_file.write_text("# probe list\nexample.com\n\n", encoding="utf-8")
-    exit_code = main(["-t", str(targets_file)])
+    exit_code = main(["-t", str(targets_file)], stage_factories=_no_findings_factories())
     assert exit_code == int(ExitCode.OK)
     data = json.loads((tmp_path / "reports" / "out" / "report.json").read_text(encoding="utf-8"))
     assert len(data["targets"]) == 1
@@ -482,7 +496,7 @@ def test_terminal_output_is_encoding_robust(
     raw_out = io.BytesIO()
     ascii_stdout = io.TextIOWrapper(raw_out, encoding="ascii", newline="", write_through=True)
     monkeypatch.setattr(sys, "stdout", ascii_stdout)
-    exit_code = main(["example.com"])  # must return, not raise/traceback
+    exit_code = main(["example.com"], stage_factories=_no_findings_factories())
     assert exit_code == int(ExitCode.OK)
     output = raw_out.getvalue().decode("ascii")
     assert "webprobe" in output
@@ -497,20 +511,18 @@ def test_terminal_report_failure_exits_3_without_traceback(
     """Unexpected terminal-print failure → one stderr line + exit 3, no traceback."""
     monkeypatch.chdir(tmp_path)
 
-    def boom(report: Report) -> None:
+    def boom(report: Report, out_dir: Path) -> None:
         raise RuntimeError("terminal exploded")
 
-    monkeypatch.setattr("webprobe.cli._print_terminal", boom)
-    exit_code = main(["example.com"])
+    monkeypatch.setattr("webprobe.cli.write_all", boom)
+    exit_code = main(["example.com"], stage_factories=_no_findings_factories())
     assert exit_code == int(ExitCode.FAILURE)
     err = capsys.readouterr().err
-    assert "terminal report failed" in err
+    assert "report write failed" in err
     assert "terminal exploded" in err
     assert "Traceback" not in err
-    # report.json was written first and embeds the computed exit code —
-    # the accepted post-write divergence documented in cli.main (ADR-013)
-    data = json.loads((tmp_path / "reports" / "out" / "report.json").read_text(encoding="utf-8"))
-    assert data["exit_code"] == int(ExitCode.OK)
+    # write_all is atomic on failure: no report.json, no partial artifacts.
+    assert not (tmp_path / "reports" / "out" / "report.json").exists()
 
 
 def test_json_write_unexpected_failure_exits_3_without_traceback(
@@ -522,8 +534,8 @@ def test_json_write_unexpected_failure_exits_3_without_traceback(
     def boom(report: Report, out_dir: Path) -> None:
         raise ValueError("json exploded")
 
-    monkeypatch.setattr("webprobe.cli._write_json", boom)
-    exit_code = main(["example.com"])
+    monkeypatch.setattr("webprobe.cli.write_all", boom)
+    exit_code = main(["example.com"], stage_factories=_no_findings_factories())
     assert exit_code == int(ExitCode.FAILURE)
     err = capsys.readouterr().err
     assert "report write failed" in err
@@ -537,13 +549,13 @@ def test_json_write_unexpected_failure_exits_3_without_traceback(
 def test_no_stages_ran_warns_on_stderr(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """Zero-stage run (pre-M2, no factories) must not read as clean."""
+    """Zero-stage run must not read as clean."""
     monkeypatch.chdir(tmp_path)
-    exit_code = main(["example.com"])
+    exit_code = main(["example.com"], stage_factories={})
     assert exit_code == int(ExitCode.OK)  # exit semantics unchanged (ADR-013)
     err = capsys.readouterr().err
     assert "no stages ran" in err
-    assert "stage factories not registered" in err
+    assert "check stage registration" in err
 
 
 def test_no_warning_when_a_stage_ran(
