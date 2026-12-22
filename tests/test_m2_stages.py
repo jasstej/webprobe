@@ -16,10 +16,12 @@ import pytest
 from conftest import FakeFetcher
 
 from webprobe.cmdinj import CmdInjectionStage
-from webprobe.data.payloads import XSS_PAYLOADS
+from webprobe.crawl import CrawlStage
+from webprobe.data.payloads import XSS_PAYLOADS, build_stored_payload
 from webprobe.lfi import LfiStage
 from webprobe.models import (
     CleanupEntry,
+    CrawlResult,
     ExitCode,
     FetchResult,
     Finding,
@@ -181,6 +183,66 @@ def test_cmdinj_skipped_without_time_based() -> None:
     payload = result.payload
     assert isinstance(payload, ProbeResult)
     assert any("--no-time-based" in note for note in payload.notes)
+
+
+def test_crawl_discovers_links_and_params() -> None:
+    start = "http://127.0.0.1:8099/"
+    page = (
+        b"<html><body>"
+        b'<a href="/search?q=test">search</a> '
+        b'<a href="/file?p=a">file</a>'
+        b"</body></html>"
+    )
+    headers = {"content-type": "text/html; charset=utf-8"}
+    fetcher = FakeFetcher(
+        [
+            fetched(start, page, headers=headers),
+            fetched("http://127.0.0.1:8099/search?q=test", b"ok", headers=headers),
+            fetched("http://127.0.0.1:8099/file?p=a", b"ok", headers=headers),
+        ]
+    )
+    stage = CrawlStage(fetcher, config())
+    result = asyncio.run(stage.run(make_target(start), context(fetched(start, page))))
+
+    assert result.ok
+    payload = result.payload
+    assert isinstance(payload, CrawlResult)
+    urls = {item.url for item in payload.pages}
+    assert "http://127.0.0.1:8099/search?q=test" in urls
+    assert "http://127.0.0.1:8099/file?p=a" in urls
+    keys = {(item.url, item.method, item.name) for item in payload.params}
+    assert ("http://127.0.0.1:8099/file?p=a", "GET", "p") in keys
+
+
+def test_xss_stored_marker_and_manual_cleanup() -> None:
+    save = "http://127.0.0.1:8099/save"
+    page = (
+        b'<html><body><form method="post" action="/save">'
+        b'<input name="comment" type="text"></form></body></html>'
+    )
+    marker = "XSSTEST_1"
+    payload = build_stored_payload(marker)
+    persisted = f"<html><body><p>{payload}</p></body></html>".encode()
+    fetcher = FakeFetcher([fetched(save, b"ok"), fetched(save, persisted)])
+    stage = XssStage(fetcher, config(allow_post=True))
+    findings: list[Finding] = []
+    cleanup: list[CleanupEntry] = []
+
+    asyncio.run(
+        stage._stored_xss(
+            fetched("http://127.0.0.1:8099/", page, headers={"content-type": "text/html"}),
+            marker,
+            findings,
+            cleanup,
+        )
+    )
+
+    stored = [f for f in findings if f.category == FindingCategory.XSS_STORED]
+    assert len(stored) == 1
+    assert stored[0].param == "comment"
+    assert len(cleanup) == 1
+    assert cleanup[0].marker == marker
+    assert cleanup[0].status == "needs_manual"
 
 
 # ---- report writers -----------------------------------------------------------

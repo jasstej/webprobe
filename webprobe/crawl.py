@@ -64,7 +64,11 @@ class CrawlStage:
 
         root = url_origin(primary.final_url)
         start = normalize_url(primary.final_url)
-        seen: set[str] = {start}
+        # Do not pre-seed `seen`: the primary must be fetched and parsed so its
+        # links/params are discovered (regression: pre-seeding skipped the first
+        # page and produced an empty crawl).
+        seen: set[str] = set()
+        queued: set[str] = {start}
         queue: deque[tuple[str, int]] = deque([(start, 0)])
         pages: list[CrawlPage] = []
         params: list[ParamRef] = []
@@ -115,9 +119,13 @@ class CrawlStage:
                         skipped_external += 1
                         continue
                     normalized = normalize_url(link)
-                    if normalized in seen or depth + 1 > self._config.crawl_depth:
+                    if (
+                        normalized in seen
+                        or normalized in queued
+                        or depth + 1 > self._config.crawl_depth
+                    ):
                         continue
-                    seen.add(normalized)
+                    queued.add(normalized)
                     queue.append((normalized, depth + 1))
 
             pages.append(
