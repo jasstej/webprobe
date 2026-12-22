@@ -247,6 +247,23 @@ Only decisions actually made are listed. Nothing here is speculative.
   fold it into spec §2 at the next spec revision (flagged in the Architecture→Development
   handoff).
 
+## ADR-020 — Fetcher audit metadata params + status stage owns PriorResults.primary
+
+- **Status**: accepted (2026-12-22, parent adjudication of QA M1 finding 3)
+- **Context**: QA review found a contract gap: architecture §3 `Fetcher` request methods have no
+  `param`/`payload`/`body` audit parameters, so `fetcher.py` hardcodes `param=None/payload=None`
+  in every AuditRecord — violating A09 (audit trail must show injected payloads) for all M2+
+  payload stages. Separately, ADR-012 requires the single primary fetch snapshot in
+  `StageContext.prior.primary`, but nothing writes it (pipeline defers to the status stage, which
+  does not exist yet).
+- **Decision**: (a) `Fetcher` protocol methods (`get`/`post_form`/`post_json`) gain optional
+  audit-metadata parameters — `param: str | None`, `payload: str | None`, `body: str | None` —
+  threaded into the emitted `AuditRecord` (defaults None keep M1 behavior byte-identical).
+  (b) The status stage, as its first action, writes `ctx.prior.primary` directly (channel
+  per ADR-012; not routed through `StageResult`). Architecture §3/§6.3 amended by this ADR.
+- **Consequences**: M2 implements both; A09 complete for XSS/SQLi/LFI/cmdi stages; M1 tests
+  unchanged (defaults preserve behavior).
+
 ## Rejected / deferred (recorded to avoid re-litigating)
 
 - **Ponytail, RTK**: do not exist in this environment (verified 2026-12-22) — cannot be audited or
