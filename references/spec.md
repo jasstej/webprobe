@@ -11,6 +11,11 @@ where they differ).
   (`https://example.com/path?x=1`), endpoint with params, with or without scheme, optional port.
 - Normalization: no scheme → try `https://` then `http://`; keep path/query/fragment; lowercase
   host; preserve explicit port.
+- Dedupe (contract amended 2026-12-22, QA M1 finding 4/R1): after parsing, targets are
+  deduplicated on **wire-equivalent identity** — default scheme applied (`https` when absent),
+  default ports collapsed (`:443`/`:80` → none), path `""` normalized to `/`, empty query
+  dropped, **fragment excluded** (never sent on the wire). First occurrence wins; file and
+  positional inputs are merged before dedupe.
 
 ## 2. Stage — Status
 

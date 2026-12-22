@@ -75,3 +75,8 @@ Least-privilege enforcement verified live 2026-12-22: `sudo -n true` → `permis
   and `[project.scripts] webprobe = "webprobe.cli:main"` (architecture §10).
 - First release not tagged; `CHANGELOG.md` will be created by Deployment at first release.
 - NVD rate limits: unauthenticated ~5 req/30s — implementation must throttle (recorded in spec).
+- Accepted residuals from QA M1 re-verification (2026-12-22): **R3(a)** ascii stderr renders
+  literal `\u2014` escapes where stdout shows `?` (cosmetic); **R4** broken stdout pipe at
+  interpreter shutdown exits 120 (pre-existing CPython behavior, outside ADR-013 codes, no
+  traceback); **R5** five commented `type: ignore` in `tests/test_models.py` (compliant with
+  AGENTS.md why-comment rule, pre-existing, mypy strict clean).

@@ -406,6 +406,9 @@ class Fetcher(Protocol):
         *,
         origin_policy: OriginPolicy = OriginPolicy.ANY,
         max_redirects: int = 10,
+        param: str | None = None,   # audit metadata (ADR-020, A09): injected field name
+        payload: str | None = None, # exact injected value; None for plain requests
+        body: str | None = None,    # serialized POST body for audit; None for GET
     ) -> FetchResult: ...
 
     async def post_form(
@@ -415,6 +418,9 @@ class Fetcher(Protocol):
         *,
         origin_policy: OriginPolicy = OriginPolicy.ANY,
         max_redirects: int = 10,
+        param: str | None = None,
+        payload: str | None = None,
+        body: str | None = None,
     ) -> FetchResult: ...
 
     async def post_json(
@@ -423,7 +429,14 @@ class Fetcher(Protocol):
         payload: Mapping[str, object],
         *,
         max_redirects: int = 10,
+        param: str | None = None,
+        payload_audit: str | None = None,  # ADR-020: named to avoid shadowing the body param
+        body: str | None = None,
     ) -> FetchResult: ...
+
+# ADR-020 (2026-12-22): audit-metadata params default to None — M1 behavior byte-identical.
+# Every request threads them into its AuditRecord so payload stages satisfy A09.
+# The status stage writes ctx.prior.primary as its first action (ADR-012 channel).
 
 
 class HttpClientFetcher:  # concrete, constructed once per run
@@ -503,6 +516,10 @@ Rules:
   all remaining stages for that target are skipped and recorded in `TargetReport.skipped`
   ("target unreachable"). `BLOCKED` and `ERROR` do **not** short-circuit — later stages run and
   may report WAF/blocked evidence.
+- **Unregistered stages** (contract amended 2026-12-22, QA M1 finding 2): a stage in the enabled
+  set with no registered factory is recorded in `TargetReport.skipped` as
+  `"stage not implemented (no factory registered)"` — never silently dropped. If zero stages
+  execute for every target, the CLI prints a stderr warning; exit semantics unchanged.
 - **Prod-guard** (ADR-013): in `full` mode, after `status`, before the first payload stage:
   if target is prod-looking (`final_status` 2xx **and** `ip` passes `ipaddress.ip_address(ip)
   .is_global` **and** host is not `localhost`/`*.local`) and `--allow-prod` absent → prompt on
