@@ -17,7 +17,7 @@ Last verified: **2026-12-22** (by foundation initialization session)
 | Fact | Value |
 |---|---|
 | OS / platform | Linux, x86_64 (Omarchy) |
-| Working dir | `/home/devul/tools/webprobe` (git repo, initialized 2026-12-22, no commits yet) |
+| Working dir | `/home/devul/tools/webprobe` (git repo, initialized 2026-12-22; foundation committed same day, working tree clean) |
 | Python | 3.14.10 at `/usr/bin/python3`; venv at `.venv/` (pip 26.2.2 bootstrapped via ensurepip — **no sudo required**) |
 | System pip | absent (`python3 -m pip` → no module); always use `.venv/bin/pip` |
 | Node | v22.24.0 via nvm (unused by this project) |
@@ -36,6 +36,9 @@ Dev/QA (gates): `ruff 0.17.8`, `mypy 2.5.0`, `pytest 9.2.0`, `bandit 1.9.4`,
 
 `./check.sh` → [1] ruff format --check [2] ruff check [3] mypy --strict [4] bandit [5] pytest —
 result: **ALL GATES PASSED** (verified 2026-12-22).
+
+Least-privilege enforcement verified live 2026-12-22: `sudo -n true` → `permission.rejected`;
+`rm -rf <path>` → `permission.rejected`. Five role agents visible in subagent catalog.
 
 ## External dependencies (verified live 2026-12-22)
 
@@ -62,5 +65,5 @@ result: **ALL GATES PASSED** (verified 2026-12-22).
 ## Known gaps / TODO
 
 - No source code yet — coverage gate (`--cov`) deferred until first module lands (per AGENTS.md).
-- No commits yet — first commit should be the foundation itself.
+- First release not tagged; `CHANGELOG.md` will be created by Deployment at first release.
 - NVD rate limits: unauthenticated ~5 req/30s — implementation must throttle (recorded in spec).
